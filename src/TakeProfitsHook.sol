@@ -146,4 +146,13 @@ contract TakeProfitsHook is BaseHook, ERC1155 {
 
         return tick;
     }
+
+    /* CANCEL ORDER
+    */
+
+    /* REDEEM ORDER
+    */
+
+    /* EXECUTE ORDER
+    */
 }
