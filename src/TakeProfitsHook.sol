@@ -35,6 +35,15 @@ contract TakeProfitsHook is BaseHook, ERC1155 {
     error InvalidOrder();
     error NothingToClaim();
     error NotEnoughToClaim();
+
+    // Mappings
+    mapping(PoolId poolId =>
+        mapping(int24 tickToSellAt =>
+            mapping(bool zeroForOne => uint256 inputAmount)))
+                public pendingOrders;
+
+    mapping(uint256 orderId => uint256 claimsSupply)
+        public claimTokensSupply;
  
 	// Constructor
     constructor(
@@ -87,5 +96,54 @@ contract TakeProfitsHook is BaseHook, ERC1155 {
     ) internal override returns (bytes4, int128) {
 		// TODO
         return (this.afterSwap.selector, 0);
+    }
+
+    // Helper functions
+    function getLowerUsableTick(
+        int24 tick,
+        int24 tickSpacing
+    ) private pure returns (int24) {
+        int24 intervals = tick / tickSpacing;
+
+        if (tick < 0 && tick % tickSpacing != 0) intervals--;
+
+        return intervals * tickSpacing;
+    }
+
+    function getOrderId (
+        PoolKey calldata key,
+        int24 tick,
+        bool zeroForOne
+    ) public pure returns (uint256) {
+        return uint256(keccak256(abi.encode(key.toId(), tick, zeroForOne)));
+    }
+
+    /* PLACE ORDER
+    * 1. Users specify which pool to place the order for, what tick to sell their tokens at, which direction the swap is happening, and how many tokens to sell
+    * 2. Since users may specify any arbitrary tick, we'll pick the closest actual usable tick based on the tick spacing of the pool - rounding down by default.
+    * 3. We save their order in storage - some sort of mapping
+    * 4. We mint them some "claim" tokens they can use to claim output tokens later on that uniquely represent their order parameters
+    * 5. We transfer the input tokens from their wallet to the hook contract
+    */
+
+    function placeOrder(
+        PoolKey calldata key,
+        int24 tickToSellAt,
+        bool zeroForOne,
+        uint256 inputAmount
+    ) external returns (int24) {
+        int24 tick = getLowerUsableTick(tickToSellAt, key.tickSpacing);
+        pendingOrders[key.toId()][tick][zeroForOne] += inputAmount;
+
+        uint256 orderId = getOrderId(key, tick, zeroForOne);
+        claimTokensSupply[orderId] += inputAmount;
+        _mint(msg.sender, orderId, inputAmount, "");
+
+        address sellToken = zeroForOne
+            ? Currency.unwrap(key.currency0)
+            : Currency.unwrap(key.currency1);
+        IERC20(sellToken).transferFrom(msg.sender, address(this), inputAmount);
+
+        return tick;
     }
 }
